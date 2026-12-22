@@ -1,0 +1,568 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Side by Side</title>
+<meta name="claude:search" content="A listening companion for music. It follows a song playing out loud through the microphone and fills the screen with close-ups of sound moving matter: a record groove, sand on a vibrating plate, magnetic liquid, water. Claude looks up surprising facts about the song and adds remarks as it plays. Also: music visualiser, listen along, song facts.">
+<style>
+:root{color-scheme:dark;--ink:#fff;--dim:#ffffffb8;--line:#ffffff3d;--glass:#0b0b0dcc;font-family:"Avenir Next","Segoe UI Variable Display","Segoe UI",system-ui,sans-serif}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+html,body{height:100%}body{margin:0;background:#0b0b0d;color:var(--ink);font-size:16px;line-height:1.45;overflow:hidden}
+#gl{position:fixed;inset:0;width:100%;height:100%}
+button,input{font:inherit;color:inherit}:focus-visible{outline:2px solid #fff;outline-offset:2px}
+button{cursor:pointer;background:var(--glass);border:1px solid var(--line);border-radius:6px;padding:9px 14px;min-height:44px}
+button:hover{border-color:#fff}button.go{background:#fff;color:#0b0b0d;border-color:#fff;font-weight:600;padding:12px 20px}
+input{background:var(--glass);border:1px solid var(--line);border-radius:6px;padding:10px 12px;width:100%;font-size:16px}input::placeholder{color:var(--dim)}
+label{display:block;font-weight:600;margin-bottom:8px}
+#setup{position:fixed;inset:0;overflow:auto;display:flex;flex-direction:column;justify-content:flex-end;padding:clamp(20px,5vw,64px);background:linear-gradient(0deg,#08080ae8 15%,#08080a90 60%,transparent)}
+#setup>*{max-width:470px}
+h1{font-size:clamp(40px,8vw,76px);line-height:1;font-weight:600;letter-spacing:-.035em;margin:0 0 14px}
+#setup p{margin:0 0 20px}#setup .fine{color:var(--dim);font-size:14px;margin:16px 0 0}
+#problem{color:#ffc2ae;margin-top:12px}#problem:empty{display:none}
+#room{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:flex-end;background:linear-gradient(0deg,#08080af0,#08080aa0 32%,transparent 68%)}
+#words{padding:0 clamp(18px,4vw,56px) 18px}
+#line{margin:0;max-width:21em;font-size:clamp(26px,4.6vw,58px);line-height:1.1;font-weight:600;letter-spacing:-.028em;text-wrap:balance;overflow-wrap:anywhere;transition:opacity .25s}
+#line.long{font-size:clamp(21px,3.1vw,40px);line-height:1.18;letter-spacing:-.02em}
+#sub{margin:12px 0 0;color:var(--dim);font-variant-numeric:tabular-nums;font-size:15px}
+#strip{display:block;width:100%;height:34px}
+#bar{display:flex;gap:8px;padding:10px 14px 14px;flex-wrap:wrap}#bar form{flex:1 1 240px;display:flex;gap:8px}
+dialog{background:#141417;color:#fff;border:1px solid var(--line);border-radius:10px;padding:22px;width:min(560px,92vw);max-height:82vh;overflow:auto}dialog::backdrop{background:#000a}
+dialog li{margin:0 0 12px}dialog ul{padding-left:20px}dialog a{color:#ffd0a8;overflow-wrap:anywhere}dialog h2{font-size:20px;margin:0 0 12px}
+.two{display:flex;gap:8px;margin-top:16px}
+@media(prefers-reduced-motion:reduce){#line{transition:none}}
+</style>
+</head>
+<body>
+<canvas id="gl" aria-hidden="true"></canvas>
+<main id="setup">
+  <h1>Side by Side</h1>
+  <p>Play a song out loud. See what the sound does to things, up close, while Claude listens along and tells you what you didn't know about it.</p>
+  <form id="f">
+    <label for="song">What's playing?</label>
+    <input id="song" placeholder="Song and artist, so Claude can dig up facts" autocomplete="off">
+    <div class="two"><button class="go">Start listening</button></div>
+    <div id="problem" role="alert"></div>
+  </form>
+  <p class="fine">Uses your mic, so headphones won't work. The sound stays on this page: Claude gets a picture of it. Remarks and facts count towards your Claude usage.</p>
+</main>
+<div id="room" hidden>
+  <div id="words"><p id="line" aria-live="polite"></p><p id="sub"></p></div>
+  <canvas id="strip" role="img" aria-label="The song so far, loud and quiet"></canvas>
+  <div id="bar">
+    <form id="say"><input id="msg" aria-label="Say something to Claude" placeholder="Say something" autocomplete="off"><button>Send</button></form>
+    <button id="tap">Tap the beat</button><button id="pics">Your pictures</button><button id="more">Blow my mind</button><button id="log">All facts</button>
+    <button id="hush" aria-pressed="false">Quiet, Claude</button><button id="next">New song</button><button id="stop">Stop</button>
+  </div>
+</div>
+<dialog id="ask"><form method="dialog"><label for="nsong">What's playing now?</label><input id="nsong" placeholder="Song and artist" autocomplete="off">
+<div class="two"><button class="go" value="ok">Start fresh</button><button value="no">Cancel</button></div></form></dialog>
+<dialog id="art"><h2>Put your own pictures on the wall</h2>
+<p>Claude writes picture ideas as it follows the song. Copy one into ChatGPT, save what it makes, and add it here. Images and short videos both work.</p>
+<div class="two"><button id="copy">Copy the newest idea</button><button class="go" id="add">Add files</button><button id="clear">Remove mine</button></div>
+<input id="file" type="file" accept="image/*,video/mp4,video/webm" multiple hidden aria-label="Images and videos"><p id="artnote" role="status"></p><ul id="shots"></ul>
+<form method="dialog"><button>Close</button></form></dialog>
+<dialog id="book"><h2>Said so far</h2><ul id="said"></ul><h2 id="srch">Where the facts came from</h2><ul id="src"></ul><form method="dialog"><button>Close</button></form></dialog>
+
+<script id="ms" type="x-shader">#version 300 es
+precision highp float;out vec4 O;uniform vec2 R,Vo;uniform vec3 Gr;uniform float K,Q,Z,A;uniform sampler2D W;
+void main(){vec2 q=(gl_FragCoord.xy-Vo)/R-.5;float a=R.x/R.y;vec2 s=a>A?vec2(1.,A/a):vec2(a/A,1.);float z=1.12+.012*Q+.035*K;vec2 d=vec2(sin(Z*40.),cos(Z*40.))*.035*(1.-1./z)*4.;
+q=q*s/z+d+.5;vec3 c=texture(W,vec2(q.x,1.-q.y)).rgb*mix(vec3(1),Gr,.5)*(1.+K*.12);O=vec4(c,1);}
+</script>
+<script id="fs" type="x-shader">#version 300 es
+precision highp float;
+out vec4 O;uniform vec2 R;uniform float T,B,M,H,L,K,P,Q,Z,X;uniform vec2 Vo;uniform vec3 Gr;uniform float G[6];uniform sampler2D W;uniform vec4 D[8];uniform vec4 N;
+// B bass, M mid, H high, L level, K kick, P play head, Q seconds into the shot, Z shot seed, X sand crossfade
+float h1(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+vec2 h2(vec2 p){return vec2(h1(p),h1(p+17.7));}
+float ns(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h1(i),h1(i+vec2(1,0)),f.x),mix(h1(i+vec2(0,1)),h1(i+1.),f.x),f.y);}
+float wv(float s){return texture(W,vec2(s/1024.,.25)).r*2.-1.;}
+float sp(float u){return texture(W,vec2(clamp(u,.01,.99),.75)).r;}
+float hexd(vec2 p,out vec2 id){const vec2 s=vec2(1,1.7320508);vec4 c=floor(vec4(p,p-vec2(.5,1.))/s.xyxy)+.5;vec4 h=vec4(p-c.xy*s,p-(c.zw+.5)*s);
+ if(dot(h.xy,h.xy)<dot(h.zw,h.zw)){id=c.xy;return length(h.xy);}id=c.zw+.5+9.;return length(h.zw);}
+float hg(vec2 p){
+ if(C==0){float id=floor(p.x),age=max(0.,p.y)*11.;float d=wv(P-age-abs(id)*97.)*.36+wv(P-age*2.3-abs(id)*61.-200.)*.08;
+  float u=abs(fract(p.x)-.5+d*.55);return -max(0.,.33-u)*1.75+.0022*ns(p*vec2(9.,60.));}
+ if(C==2){vec2 q=p*1.55,id;float d=hexd(q,id);float r=length(p-vec2(0,3.2));float e=exp(-r*r*.13);
+  float a=e*(.14+1.25*B*(.6+.4*sin(id.x*1.7+id.y*2.3+T*1.1))+.35*K);return .55*e+a*pow(max(0.,1.-d*1.72),1.55);}
+ if(C==5){float q=length(p-vec2(0,2.6)),pump=(.34*B+.3*K-.1)*(1.-smoothstep(1.7,2.2,q)),y;
+  if(q<.56)y=-.42+.34*sqrt(max(0.,1.-q*q/.36));else if(q<1.7)y=mix(-.4,.02,pow((q-.56)/1.14,.8));else if(q<2.2)y=.02+.2*sqrt(max(0.,1.-pow((q-1.95)/.25,2.)));else y=.02;
+  float a=atan(p.x,p.y-2.6);vec2 b=vec2(fract(a*8./6.2832)-.5,q-2.55);y+=.05*smoothstep(.1,.08,length(b*vec2(2.,1.)));return y+pump;}
+ float y=.018*(ns(p*2.2+T*.25)-.5)+H*.01*ns(p*15.+T*2.);
+ for(int i=0;i<8;i++){float r=length(p-D[i].xy),a=D[i].z,x=r-a*1.35;y+=D[i].w*.12*sin(x*13.)*exp(-x*x*7.)*exp(-a*.85)*smoothstep(0.,.12,a);}
+ return y;}
+vec3 nrm(vec2 p,float e){return normalize(vec3(hg(p-vec2(e,0))-hg(p+vec2(e,0)),2.*e,hg(p-vec2(0,e))-hg(p+vec2(0,e))));}
+float mp(vec3 p){
+ if(C==4){float id=clamp(floor(p.z/.42+.5),0.,5.),a=G[int(id)],y=a*.13*cos(p.x*.8)*sin(T*71.+id*2.);vec2 q=vec2(p.y-y,p.z-id*.42);
+  float w=id<3.?.0055*sin(p.x*95.+atan(q.x,q.y)):0.;return min(length(q)-.062+id*.007-w,p.y+.42);}
+ vec2 c=floor(p.xz/.42),h=h2(c)-.5;float v=sp(fract(c.x*.071+.5)),ht=.55+.35*fract(c.y*.33)+.12*h.x,y=clamp(p.y,0.,ht);
+ vec2 b=vec2(sin(T*2.4+c.x*.9+c.y*.4),cos(T*1.9+c.y))*(.03+.13*v+.06*K)*y*y*1.5;vec2 q=p.xz-(c+.5)*.42-h*.08-b;
+ return min(min(length(vec3(q.x,p.y-y,q.y))-.062-.018*v,p.y+.02*ns(p.xz*6.)),.17);}
+vec3 mn(vec3 p,float e){vec2 k=vec2(e,0);return normalize(vec3(mp(p+k.xyy)-mp(p-k.xyy),mp(p+k.yxy)-mp(p-k.yxy),mp(p+k.yyx)-mp(p-k.yyx)));}
+float box(vec3 d,vec3 c,vec3 u,vec3 v,vec2 s,float b){float k=dot(d,c);if(k<=0.)return 0.;vec2 q=abs(vec2(dot(d,u),dot(d,v))/k)-s;return smoothstep(b,-b,max(q.x,q.y));}
+vec3 env(vec3 d){
+ vec3 U=vec3(1,0,0),V=vec3(0,1,0);float up=d.y*.5+.5;
+ if(C==0){vec3 c=vec3(.004,.005,.012);
+  c+=vec3(3.2,1.15,.35)*box(d,normalize(vec3(-.75,.5,.45)),normalize(vec3(.5,0,.8)),V,vec2(.9,.13),.1);
+  c+=vec3(.25,.75,2.5)*box(d,normalize(vec3(.8,.42,.5)),normalize(vec3(.5,0,-.8)),V,vec2(.8,.09),.09);
+  return c+vec3(.9,.8,1.)*(.1+.7*K)*box(d,normalize(vec3(0,.75,.6)),U,V,vec2(.35,.05),.05);}
+ if(C==2){vec3 c=mix(vec3(.55,.03,.02),vec3(1.,.26,.05),smoothstep(-.15,.55,d.y));
+  c+=vec3(3.,2.3,1.8)*box(d,normalize(vec3(-.5,.8,.2)),U,vec3(0,0,1),vec2(.45,.16),.05);
+  return c+vec3(2.4,1.,1.5)*box(d,normalize(vec3(.8,.45,-.1)),vec3(0,0,1),V,vec2(.12,.5),.05);}
+ if(C==4){vec3 c=mix(vec3(.05,.018,.006),vec3(.1,.13,.12),smoothstep(-.4,.8,d.y));c+=vec3(3.4,2.3,1.1)*box(d,normalize(vec3(-.2,.8,-.5)),U,vec3(0,0,1),vec2(1.2,.12),.06);
+  return c+vec3(.5,1.1,1.2)*box(d,normalize(vec3(.3,.4,.9)),U,V,vec2(1.,.1),.08);}
+ if(C==5){vec3 c=mix(vec3(.02,.03,.07),vec3(.2,.34,.75),smoothstep(-.1,.8,d.y));c+=vec3(3.2,3.,2.7)*box(d,normalize(vec3(-.6,.8,.3)),U,vec3(0,0,1),vec2(.5,.2),.08);
+  return c+vec3(2.2,.5,.9)*box(d,normalize(vec3(.9,.4,.2)),vec3(0,0,1),V,vec2(.3,.4),.1);}
+ vec3 c=mix(vec3(1.5,.5,.42),vec3(.07,.1,.36),smoothstep(0.,.55,d.y));c=mix(c,vec3(.02,.13,.16),smoothstep(.02,-.1,d.y));
+ float s=dot(d,normalize(vec3(.25,.17,1.)));return c+vec3(5.,2.6,1.2)*smoothstep(.992,.996,s)+vec3(1.1,.4,.25)*pow(max(s,0.),24.);}
+float plate(vec2 p,vec2 n){p*=3.14159;return cos(n.x*p.x)*cos(n.y*p.y)-cos(n.y*p.x)*cos(n.x*p.y);}
+vec3 sand(vec3 ro,vec3 rd){
+ float t=-ro.y/rd.y;if(t<0.)return vec3(0);vec2 p=(ro+rd*t).xz;
+ float br=ns(vec2(p.x*3.,p.y*240.))*.6+ns(vec2(p.x*9.,p.y*700.))*.4;
+ vec3 n=normalize(vec3((br-.5)*.05,1,(br-.5)*.5)),r=reflect(rd,n);
+ vec3 col=vec3(.012,.045,.3)*(.5+.6*br)+vec3(.25,.5,1.4)*pow(max(dot(r,normalize(vec3(-.5,.55,.8))),0.),9.)*.8+vec3(1.3,.35,.5)*pow(max(dot(r,normalize(vec3(.9,.35,.3))),0.),7.)*.6;
+ float v=mix(plate(p,N.xy),plate(p,N.zw),X),px=t/R.y*1.2;vec3 l=normalize(vec3(-.6,.55,.5));
+ for(int k=0;k<5;k++){float fk=float(k),s=95.+fk*17.;mat2 m=mat2(cos(fk),sin(fk),-sin(fk),cos(fk));vec2 q=m*p*s+fk*31.,c=floor(q),h=h2(c+fk*7.);
+  vec2 j=(h-.5)*.5+(vec2(h1(c+floor(T*24.)),h1(c-floor(T*24.)))-.5)*.35*(L*.4+K*.6);
+  vec2 w=(c+.5+h*.2-fk*31.)*m/s;float vc=mix(plate(w,N.xy),plate(w,N.zw),X);
+  float den=exp(-vc*vc*mix(26.,11.,K))*.95+.012;if(h1(c*1.7+fk)>den)continue;
+  vec2 o=fract(q)-.5-j;float rad=.2+.13*h.x,d=length(o);
+  float sh=smoothstep(rad*1.7,rad*.4,length(o-vec2(.16,-.14)*m));col*=1.-.45*sh;
+  float cov=smoothstep(rad+px*s,rad-px*s,d);vec2 on=o*m/rad;vec3 g=normalize(vec3(on.x,sqrt(max(.05,1.-dot(on,on))),on.y));
+  vec3 a=mix(vec3(1.,.72,.42),vec3(1.,.93,.82),h.y);vec3 gc=a*(.13+1.15*max(dot(g,l),0.))+vec3(.1,.2,.5)*max(g.x,0.)+step(.985,h.x)*2.*K;
+  col=mix(col,gc,cov);}
+ return col*exp(-t*.12);}
+vec3 solid(vec3 ro,vec3 rd){
+ float t=.2,g=0.,mv=0.;bool hit=false;for(int i=0;i<150;i++){vec3 p=ro+rd*t;float d=mp(p);if(d<.001*(1.+t)){hit=true;break;}
+  if(C==4&&p.y>-.3){float a=G[int(clamp(floor(p.z/.42+.5),0.,5.))];g+=a*exp(-max(d,0.)*16.)*.03;}t+=d*(C==4?.8:.42);if(t>12.)break;}
+ vec3 bg=C==4?vec3(.004,.03,.03):vec3(.16,.015,.12);vec3 col=bg;
+ if(hit){vec3 p=ro+rd*t;vec3 n=mn(p,.002+abs(t-2.4)*.004),r=reflect(rd,n);float fr=pow(1.-max(dot(n,-rd),0.),4.);
+  if(C==4){if(p.y<-.4){float w=ns(vec2(p.x*2.,p.z*60.))*.6+ns(vec2(p.x*6.,p.z*190.))*.4;col=mix(vec3(.02,.006,.003),vec3(.14,.045,.015),w)*(.6+.8*max(n.y,0.));col+=vec3(.35,.2,.07)*pow(max(r.z*.6+r.y*.6,0.),6.);float zz=abs(fract(p.z/.42+.5)-.5);col*=.45+.55*smoothstep(0.,.35,zz);}
+   else{vec3 m=p.z<1.?vec3(1.,.66,.32):vec3(.86,.9,.92);col=env(r)*m*(.55+.45*fr)+m*.03;}}
+  else if(p.y<.04){col=vec3(.22,.02,.12)*(.4+.6*ns(p.xz*9.));}
+  else{float v=sp(fract(floor(p.x/.42)*.071+.5)),y=clamp(p.y/.9,0.,1.);vec3 l=normalize(vec3(-.5,.8,-.3));col=mix(vec3(.5,.03,.2),vec3(1.,.42,.5),y)*(.25+.8*max(dot(n,l)*.6+.4,0.));
+   col+=vec3(.5,1.6,1.2)*fr*.9+vec3(.2,1.8,1.3)*pow(y,5.)*v*v*1.6+vec3(1.)*pow(max(dot(r,l),0.),40.)*.7;}
+  col=mix(col,bg,1.-exp(-t*t*.022));}
+ return col+vec3(1.,.7,.35)*g;}
+vec3 fire(vec2 uv,vec3 ro,vec3 u,vec3 v,vec3 w,float f){
+ vec3 col=vec3(.004,.006,.02)+vec3(.02,.03,.1)*max(0.,.4-uv.y*.3);vec2 d0=vec2(0);
+ vec3 rd=normalize(uv.x*u+uv.y*v+f*w);vec2 a=vec2(ro.y+.13,ro.z-2.),b=rd.yz;float A=dot(b,b),Bq=dot(a,b),Cq=dot(a,a)-.0169,dd=Bq*Bq-A*Cq;
+ if(dd>0.){float t=(-Bq-sqrt(dd))/A;vec3 p=ro+rd*t,n=vec3(0,vec2(p.y+.13,p.z-2.)/.13);float hh=sp(fract(p.x*.11+.5));col=vec3(.03,.032,.04)*(.3+max(n.y,0.));col+=vec3(1.3,.5,.12)*pow(max(n.y,0.),3.)*(.12+.9*hh*hh);
+  col+=vec3(.3,.45,1.)*pow(max(dot(n,normalize(vec3(0,.5,-.8))),0.),30.)*.5;}
+ for(int j=0;j<30;j++){float x=(float(j)-14.5)*.24;vec3 q=vec3(x,0,2.)-ro;float z=dot(q,w);if(z<.1)continue;vec2 c=vec2(dot(q,u),dot(q,v))*f/z;float sc=f/z;
+  float s=sp(fract(x*.11+.5)),ht=(.16+1.15*s*s+.22*K+.12*abs(sin(x*2.+P*.01)))*sc,wd=.082*sc;vec2 l=vec2(uv.x-c.x,uv.y-c.y);float y=l.y/ht;col+=vec3(.9,.28,.05)*exp(-dot(l*vec2(1.,.6),l)/(ht*ht*.3+.01))*.045*(.4+s);if(y<-.1||y>1.7||abs(l.x)>wd*3.5)continue;
+  float wob=(ns(vec2(float(j)*7.,l.y/sc*5.-T*6.))-.5)*.12*sc*clamp(y,0.,1.);float pr=pow(clamp(y+.06,0.,1.),.45)*pow(clamp(1.-y,0.,1.),.8)*1.5;float e=abs(l.x-wob)/(wd*max(pr,.001));
+  float I=smoothstep(1.,.1,e)*step(0.,y+.06);col+=I*mix(vec3(.12,.3,1.6),mix(vec3(2.6,1.25,.3),vec3(1.5,.28,.04),y),smoothstep(.02,.3,y))*(.75+.5*s);
+}
+ return col;}
+void main(){
+ vec2 fc=gl_FragCoord.xy-Vo,uv=(fc*2.-R)/min(R.y,R.x*1.15);float s1=fract(Z*7.13),s2=fract(Z*3.77),sg=s1>.5?1.:-1.;
+ vec3 ro,ta;float f=1.9;
+ if(C==0){ro=vec3(.5+sg*(.7+s2),1.05+.5*s2-.02*Q,-.6);ta=vec3(.5-sg*.5,-.3,2.4);f=1.7+.03*Q;}
+ else if(C==1){ro=vec3(sg*.25+.02*Q*sg,.8+.35*s2-.018*Q,-.85+s1*.3);ta=vec3(s2*.3-.1,0,.05+s1*.2);f=1.7;}
+ else if(C==2){float a=sg*(.5+.05*Q);ro=vec3(sin(a)*4.4,1.7+.9*s2,3.2-cos(a)*4.4);ta=vec3(0,.55,3.2);f=2.1+.03*Q;}
+ else if(C==4){ro=vec3(sg*(.9-.03*Q),.55+.5*s2,-.75);ta=vec3(-sg*.35,-.05,1.05);f=2.;}
+ else if(C==5){float a=sg*(.35+.04*Q);ro=vec3(sin(a)*2.9,1.5+.6*s2,2.6-cos(a)*2.9);ta=vec3(sg*.45,-.2,2.75);f=2.1+.03*Q;}
+ else if(C==6){ro=vec3(sg*(1.7-.05*Q),.35+.3*s2,-.1);ta=vec3(-sg*.5,.38,2.);f=1.75;}
+ else if(C==7){ro=vec3(.21+sg*.4,1.25+.4*s2,-.4+.07*Q);ta=vec3(sg*.1,.35,1.9);f=1.7;}
+ else{ro=vec3(sg*.4,.75+.35*s2,-1.2+.03*Q);ta=vec3(.35,.05,2.2);f=1.6;}
+ ro.xy+=vec2(ns(vec2(T*2.,1.))-.5,ns(vec2(T*2.,8.))-.5)*.02*(1.+K*2.);
+ vec3 w=normalize(ta-ro),u=normalize(cross(vec3(0,1,0),w)),v=cross(w,u),rd=normalize(uv.x*u+uv.y*v+f*w);vec3 col;
+ if(C==1)col=sand(ro,rd);
+ else if(C==4||C==7)col=solid(ro,rd);
+ else if(C==6)col=fire(uv,ro,u,v,w,f);
+ else{
+  float top=C==2?2.7:C==5?.95:.12,t=rd.y<0.?max(0.,(ro.y-top)/-rd.y):(ro.y<top?0.:99.),far=C==3?22.:15.,st=C==0?.42:C==2?.34:C==5?.5:.8;bool hit=false;
+  if(t<far)for(int i=0;i<130;i++){vec3 p=ro+rd*t;float d=p.y-hg(p.xz);if(d<.0012*(1.+t)){hit=true;break;}t+=d*st+.0008;if(t>far||(p.y>top&&rd.y>0.))break;}
+  vec3 bg=env(rd);if(C==0)bg=vec3(.004,.006,.016);
+  if(hit){vec3 p=ro+rd*t;float foc=C==2?3.6:2.6;float e=.003+abs(t-foc)*(C==0?.012:C==2?.004:.006);vec3 n=nrm(p.xz,e),r=reflect(rd,n);
+   float fr=pow(1.-max(dot(n,-rd),0.),5.);
+   if(C==0){col=env(r)*(.32+.68*fr)+vec3(.006);float hue=dot(n.xz,vec2(5.,3.))+t*.5;col+=(.5+.5*cos(6.283*(hue+vec3(0,.33,.67))))*.02*(1.+3.*H)*smoothstep(-.02,-.25,p.y);
+    vec2 c=floor(p.xz*26.);if(h1(c)>.988)col+=vec3(1.2,1.,.8)*smoothstep(.25,.0,length(fract(p.xz*26.)-.5));}
+   else if(C==2){float ao=clamp(.35+p.y*.9,0.,1.);if(r.y<0.)r.y*=-.25;col=env(normalize(r))*(.028+.97*fr)*ao*1.25+vec3(3.,2.3,2.)*pow(max(dot(r,normalize(vec3(-.45,.8,-.3))),0.),60.)*.5+vec3(.008,.002,.004);}
+   else if(C==5){float q=length(p.xz-vec2(0,2.6)),a=atan(p.x,p.z-2.6);vec3 al;float sh=.15;
+    if(q<.56){al=vec3(.012);sh=.5;}else if(q<1.7){float wv1=sin(p.x*70.)*sin(p.z*70.);al=vec3(1.,.62,.03)*(.72+.28*smoothstep(-.2,.2,wv1));}else if(q<2.2){al=vec3(.008);sh=.1;}else{al=vec3(.05,.055,.07);sh=.4;}
+    float df=max(dot(n,normalize(vec3(-.6,.8,.3))),0.);col=al*(.12+1.1*df+vec3(.1,.16,.4)*max(n.y,0.))+env(normalize(vec3(r.x,abs(r.y),r.z)))*(.04+sh*.25+.8*fr*sh);}
+   else{r.y=abs(r.y);vec3 deep=mix(vec3(.0,.05,.07),vec3(.02,.3,.3),clamp(p.y*5.+.3,0.,1.));col=mix(deep,env(r),.06+.94*fr);}
+   col=mix(col,bg,smoothstep(far*.45,far,t));}
+  else col=bg;}
+ col*=(1.+K*.22)*Gr;col=col*(2.51*col+.03)/(col*(2.43*col+.59)+.14);col=pow(clamp(col,0.,1.),vec3(.4545));
+ vec2 q=fc/R-.5;col*=1.-dot(q,q)*.6;col+=(h1(gl_FragCoord.xy+fract(T)*91.)-.5)*.035;O=vec4(col,1);}
+</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const CLIP=12,FFT=1024,FPS=20,calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+let S=null;
+function freshSong(){return{look:'',shots:[],bars:[],marks:[],talk:[],facts:[],srcs:[],lastCall:-99,lastLine:-99,quiet:0,digging:false,asked:0}}
+const sampler=window.claude?.use?window.claude.use('sample').catch(()=>null):Promise.resolve(null);
+
+$('f').onsubmit=async e=>{
+  e.preventDefault();$('problem').textContent='';let stream;
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}})}
+  catch(err){$('problem').textContent=err.name==='NotFoundError'?'No microphone found on this device.':'The mic is not on yet. If you just allowed it, press Start again. Otherwise open this page in Chrome at claude.ai and allow the mic there.';return}
+  try{await begin(stream,$('song').value.trim())}
+  catch(err){stream.getTracks().forEach(t=>t.stop());stop();$('problem').textContent='Could not read the sound: '+err.message}
+};
+const WORKLET=`registerProcessor('tap',class extends AudioWorkletProcessor{
+constructor(){super();this.b=new Float32Array(480);this.n=0}
+process(i){const c=i[0];const L=c.length?c[0].length:128;
+for(let k=0;k<L;k++){let v=0;for(let j=0;j<c.length;j++)v+=c[j][k];this.b[this.n++]=c.length?v/c.length:0;
+if(this.n===480){this.port.postMessage(this.b);this.b=new Float32Array(480);this.n=0}}return true}})`;
+
+
+
+async function begin(stream,song){
+  const ctx=new AudioContext({sampleRate:24000});
+  B=new Beat();B.t0=0;S={song,stream,ctx,count:0,buf:[],off:1e9,ring:new Float32Array(24000*CLIP),pos:0,filled:0,hush:false,busy:false,dead:false,abort:null,wait:0,...freshSong()};
+  const mute=new GainNode(ctx,{gain:0});let tap;
+  const blob=URL.createObjectURL(new Blob([WORKLET],{type:'text/javascript'}));
+  for(const u of [blob,'data:text/javascript,'+encodeURIComponent(WORKLET)]){try{await ctx.audioWorklet.addModule(u);tap=new AudioWorkletNode(ctx,'tap');tap.port.onmessage=m=>feed(m.data);break}catch{}}
+  URL.revokeObjectURL(blob);
+  if(!tap){let buf=[];tap=ctx.createScriptProcessor(1024,1,1);      // older route, if worklets are blocked
+    tap.onaudioprocess=e=>{buf.push(...e.inputBuffer.getChannelData(0));while(buf.length>=480)feed(Float32Array.from(buf.splice(0,480)))}}
+  ctx.createMediaStreamSource(stream).connect(tap).connect(mute).connect(ctx.destination);
+  await ctx.resume();stream.getTracks().forEach(t=>t.onended=stop);
+  $('setup').hidden=true;$('room').hidden=false;$('hush').textContent='Quiet, Claude';$('hush').setAttribute('aria-pressed','false');
+  say('Listening.');dig();
+}
+function stop(){if(!S)return;const s=S;S=null;s.abort?.abort();s.stream.getTracks().forEach(t=>t.stop());s.ctx.close();$('room').hidden=true;$('setup').hidden=false}
+
+const cosT=new Float32Array(FFT/2),sinT=new Float32Array(FFT/2),win=new Float32Array(FFT);
+for(let i=0;i<FFT/2;i++){cosT[i]=Math.cos(2*Math.PI*i/FFT);sinT[i]=Math.sin(2*Math.PI*i/FFT)}
+for(let i=0;i<FFT;i++)win[i]=.5-.5*Math.cos(2*Math.PI*i/(FFT-1));
+function spectrum(get){
+  const re=new Float32Array(FFT),im=new Float32Array(FFT);
+  for(let i=0,j=0;i<FFT;i++){re[j]=get(i)*win[i];let m=FFT>>1;while(m>=1&&j&m){j^=m;m>>=1}j|=m}
+  for(let n=2;n<=FFT;n<<=1){const h=n>>1,st=FFT/n;
+    for(let i=0;i<FFT;i+=n)for(let k=0;k<h;k++){const c=cosT[k*st],s=sinT[k*st],a=i+k,b=a+h;
+      const tr=re[b]*c+im[b]*s,ti=im[b]*c-re[b]*s;re[b]=re[a]-tr;im[b]=im[a]-ti;re[a]+=tr;im[a]+=ti}}
+  const out=new Float32Array(FFT/2);for(let i=0;i<FFT/2;i++)out[i]=Math.hypot(re[i],im[i])/(FFT/4);return out;
+}
+
+/* ---------- beat tracker: finds the tempo, then predicts each beat instead of chasing it ---------- */
+class Beat{
+  constructor(){this.N=1200;this.o=new Float32Array(this.N);this.lo=new Float32Array(this.N);this.n=0;this.hist=[];this.period=0;this.ref=0;this.conf=0;this.cand=0;this.votes=0;this.slip=0;this.lock=0;this.avg=0;this.la=0}
+  frame(mag,gain){                                  // one 10 ms step
+    const m=new Float32Array(400);for(let i=1;i<400;i++)m[i]=Math.log(1+60*mag[i]*gain);
+    let f=0,l=0;const p=this.hist[0];
+    if(p&&this.hist.length>2)for(let i=2;i<399;i++){const d=m[i]-Math.max(p[i-1],p[i],p[i+1]);if(d>0){f+=d/Math.sqrt(i);if(i<9)l+=d}}
+    this.hist.push(m);if(this.hist.length>3)this.hist.shift();
+    this.avg+=(f-this.avg)*.025;this.la+=(l-this.la)*.025;
+    const k=this.n++%this.N;this.o[k]=Math.max(0,f-this.avg);this.lo[k]=Math.max(0,l-this.la);
+    if(this.n>=350&&this.n%25===0)this.solve();
+  }
+  at(a,t){const i=Math.floor(t),f=t-i,N=this.N;if(i<this.n-N+1||i<0||i+1>=this.n)return 0;return a[i%N]*(1-f)+a[(i+1)%N]*f}
+  solve(){
+    const n=this.n,W=Math.min(1000,n-2),x=new Float32Array(W);let e=1e-9,s=0,sl=0;
+    for(let i=0;i<W;i++){const k=(n-W+i)%this.N;s+=this.o[k];sl+=this.lo[k]}
+    const g=sl>0?.8*s/sl:0;for(let i=0;i<W;i++){const k=(n-W+i)%this.N;x[i]=this.o[k]+g*this.lo[k]}
+    const m=x.reduce((a,b)=>a+b)/W;for(let i=0;i<W;i++){x[i]-=m;e+=x[i]*x[i]}
+    const M=Math.min(420,W-100),ac=new Float32Array(M+2);
+    for(let L=20;L<=M;L++){let c=0;for(let i=L;i<W;i++)c+=x[i]*x[i-L];ac[L]=c/e*W/(W-L)}
+    const A=L=>{const i=Math.floor(L),f=L-i;return i>=M?0:ac[i]*(1-f)+ac[i+1]*f};
+    const score=L=>{let v=0,w=0;for(let k=1;k<=4;k++)if(k*L<M){const q=k===3?.6:1;v+=q*Math.max(A(k*L),A(k*L-1)*.95,A(k*L+1)*.95);w+=q}return v/w};
+    const P=this.period*100;let best=0,bl=0;
+    const from=this.lock?this.lock*97:31,to=this.lock?this.lock*103:100;
+    for(let L=from;L<=to;L+=.2){let v=Math.max(0,score(L))*Math.exp(-.5*(Math.log2(6000/L/112)/.75)**2);if(P&&Math.abs(L/P-1)<.04)v*=1.25;if(v>best){best=v;bl=L}}
+    if(!bl){this.conf*=.8;return}
+    // sharpen on the longest lag that fits
+    let k=Math.floor(M/bl);k=Math.min(k,8);let hi=-1,fine=bl*k;for(let L=bl*k-3;L<=bl*k+3;L+=.25)if(A(L)>hi){hi=A(L);fine=L}bl=fine/k;
+    if(!P)this.period=bl/100;
+    else if(Math.abs(bl/P-1)<.05){this.period+=(bl/100-this.period)*.35;this.votes=0}
+    else{if(Math.abs(bl/this.cand-1)<.05)this.votes++;else{this.cand=bl;this.votes=1}if(this.votes>=5){this.period=bl/100;this.votes=0;this.ref=0}}
+    // phase: fold recent onsets at that period
+    const T=this.period*100;let pb=0,ph=0,tot=0,c=0;
+    for(let o=0;o<T;o+=.5){let v=0;for(let b=0,w=1;b<12;b++,w*=.9){const t=n-3-o-b*T;v+=w*(this.at(this.o,t)+.5*(this.at(this.o,t-1)+this.at(this.o,t+1))+g*(this.at(this.lo,t)+.5*(this.at(this.lo,t-1)+this.at(this.lo,t+1))))}tot+=v;c++;if(v>pb){pb=v;ph=o}}
+    const r=tot?pb/(tot/c):0;this.conf+=(Math.max(0,Math.min(1,(r-1.6)/2.5))-this.conf)*.4;
+    const now=(n-3-ph)/100-LAG;
+    if(!this.ref){this.ref=now;return}
+    let d=(now-this.ref)/this.period;const whole=Math.round(d);d-=whole;
+    if(Math.abs(d)<.18){this.ref+=whole*this.period+d*this.period*.4;this.slip=0}
+    else{this.ref+=whole*this.period;if(++this.slip>=6){this.ref+=d*this.period;this.slip=0}}
+  }
+}
+
+/* ---------- hearing: 20 ms at a time ---------- */
+const LAG=.016;let B=new Beat();B.t0=0;
+const A={b:0,m:0,h:0,l:0,tops:[1e-4,1e-4,1e-4],avg:0,hit:0,tex:new Uint8Array(2048).fill(128,0,1024),sp:new Float32Array(64),top:1e-4,str:new Float32Array(6),sa:new Float32Array(6),w:0,note:0,jump:false};
+const EDGE=Array.from({length:65},(_,i)=>50*220**(i/64)*FFT/24000);
+function feed(chunk){
+  if(!S)return;
+  for(const v of chunk){S.ring[S.pos]=v;S.pos=(S.pos+1)%S.ring.length}
+  S.count+=chunk.length;S.filled=Math.min(S.filled+chunk.length,S.ring.length);
+  const o=performance.now()/1000-S.count/24000;S.off=Math.min(S.off+.00004,o);       // steadiest link between sound time and screen time
+  const gain=S.gain||1,R=S.ring,N=R.length;
+  for(const back of [240,0]){const st=S.pos-1024-back+N*2,mag=spectrum(i=>R[(st+i)%N]);if(S.quiet<=.8)B.frame(mag,gain);else B.t0+=.01;levels(mag)}
+  for(const v of chunk)S.buf.push(v);if(S.buf.length>=1200)hear(Float32Array.from(S.buf.splice(0,1200)),gain);
+}
+function levels(mag){
+  const on=S.quiet>.8?0:1,band=(a,b,k)=>{let v=0;for(let i=a;i<b;i++)v+=mag[i];v/=b-a;A.tops[k]=Math.max(v,A.tops[k]*.9997,1e-4);return on*Math.min(1,v/A.tops[k])};
+  A.b=band(2,8,0);A.m=band(10,80,1);A.h=band(100,400,2);
+  const p=A.b*.6+A.m*.25+A.h*.15;if(p>A.avg*1.35+.08&&V.last-A.hit>.2){A.hit=V.last;if(B.conf<.3)V.loose=true}A.avg+=(p-A.avg)*.03;
+  let mx=1e-5;for(let i=0;i<64;i++){const a=Math.floor(EDGE[i]),b=Math.max(a+1,Math.ceil(EDGE[i+1]));let v=0;for(let j=a;j<b;j++)v=Math.max(v,mag[j]);v*=Math.sqrt(1+i/9);mx=Math.max(mx,v);A.sp[i]+=(v-A.sp[i])*(v>A.sp[i]?.6:.09)}
+  A.top=Math.max(mx,A.top*.9996,1e-4);
+  for(let k=0;k<6;k++){let v=0;for(let i=8+k*8;i<16+k*8;i++)v+=A.sp[i];v/=8*A.top;if(v>A.sa[k]*1.25+.03)A.str[k]=Math.min(1,.35+v*1.4)*on;A.sa[k]+=(v-A.sa[k])*.08}
+}
+function hear(chunk,gain){                                          // every 50 ms: the slower picture of the song
+  let sum=0;for(const v of chunk)sum+=v*v;
+  const raw=10*Math.log10(sum/chunk.length+1e-10);
+  S.peak=Math.max(raw,(S.peak??-60)-.002);const lift=Math.max(0,Math.min(36,-14-S.peak)),db=raw+lift;S.gain=10**(lift/20);   // mics run quiet
+  for(let i=0;i<15;i++){let a=0;for(let j=0;j<80;j++)a+=chunk[i*80+j];A.tex[A.w++%1024]=128+Math.max(-127,Math.min(127,a/80*S.gain*2.2*127))}
+  if(raw<-68){S.quiet+=.05;A.l=0;if(S.quiet>.8)return}else S.quiet=0;
+  A.l=Math.max(0,Math.min(1,(db+44)/34));
+  const mag=spectrum(i=>chunk[i]);let num=0,den=1e-9,top=0,ti=0;
+  for(let i=2;i<mag.length;i++){num+=Math.log2(i*24000/FFT)*mag[i];den+=mag[i];if(i>4&&i<90&&mag[i]>top){top=mag[i];ti=i}}
+  A.note=ti*24000/FFT;S.bars.push({db,tone:Math.min(1,Math.max(0,(num/den-8)/4))});
+  const n=S.bars.length;if(n%10)return;
+  if(n>120&&Math.abs(mean(S.bars.slice(-20),'db')-mean(S.bars.slice(-80,-20),'db'))>5)A.jump=true;
+  maybeSpeak(n/FPS);
+}
+const mean=(a,k)=>a.length?a.reduce((s,b)=>s+b[k],0)/a.length:0;
+function maybeSpeak(t){
+  if(S.hush||S.busy)return;
+  const since=t-S.lastLine;
+  if(!S.dead&&t>=10&&t-S.lastCall>=35&&since>9&&t>=S.wait){
+    const now=S.bars.slice(-60),at0=Math.max(100,Math.round(S.lastCall*FPS)),before=S.bars.slice(at0-100,at0),dl=mean(now,'db')-mean(before,'db'),dt=mean(now,'tone')-mean(before,'tone');let why='';
+    if(S.lastCall<0)why='You have just started listening. Say something this first time, not a hyphen.';
+    else if(Math.abs(dl)>5)why=dl>0?'It has got noticeably louder since you last listened.':'It has dropped back since you last listened.';
+    else if(Math.abs(dt)>.09)why=dt>0?'The sound has opened up and got brighter since you last listened.':'The sound has got darker since you last listened.';
+    else if(t-S.lastCall>80)why='Nothing sudden, just a while since you last checked in.';
+    if(why)return listen(why);
+  }
+  if(since>15&&t>14&&S.facts.length)tell();
+}
+
+/* ---------- facts: looked up once per song, then dropped in as it plays ---------- */
+async function dig(show){
+  const s=S;if(!s||s.digging||s.dead)return;s.digging=true;const song=s.bars;
+  try{
+    const sample=await sampler;if(!sample)throw{code:'not_granted'};
+    let web=false;try{web=!!(await sample.limits()).webSearch}catch{}
+    const known=s.marks.filter(m=>m.fact).map(m=>'- '+m.text).join('\n');
+    const res=await sample(`Someone is listening to ${s.song?'this song: '+s.song:'music they have not named'}.
+${s.song?`Find 10 true things. Six are about THIS song: how it was written or recorded, what an instrument or voice is doing and where to listen for it, its odd timing, key or structure, a take or accident that stayed in, how the band felt about it, where it turned up later. Mark these SONG. Four are things that make people say "no way", about the song, its album or artist, or the science of why music like this works on a brain. Mark these WILD.`:'Find 8 true things that make people say "no way" about sound, hearing and music: physics, brains, animals, space, history. Mark them all WILD.'}
+Rules: ${web?'search the web and use only what a source supports':'use only facts you are very sure of; leave out anything shaky'}. No filler such as release dates or chart positions unless truly wild. No gossip about anyone's health, relationships or private life. Do not quote lyrics.
+Each one: at most 28 words, plain spoken, leads with the surprising part, stands on its own.
+Output exactly one per line, each line starting with "SONG: " or "WILD: ". No other lines, no citations or links in the text.${known?'\nAlready told, do not repeat:\n'+known:''}`,
+      {modelTier:'default',cache:false,...(web?{webSearch:true}:{})});
+    if(S!==s||s.bars!==song)return;
+    const all=(res.text||'').split('\n').map(l=>l.replace(/\*\*|\s*\[\d+\]/g,'').trim().match(/^\W*(SONG|WILD):\s*(.+)/i)).filter(Boolean),pick=k=>all.filter(m=>m[1].toUpperCase()===k).map(m=>m[2]);
+    const a=pick('SONG'),w=pick('WILD'),got=[];while(a.length||w.length)got.push(...a.splice(0,2),...w.splice(0,1));      // two about the song, one wild, repeat
+    s.facts.push(...got);s.checked=web;
+    for(const x of res.sources||[])if(/^https?:\/\//.test(x.url)&&!s.srcs.some(y=>y.url===x.url))s.srcs.push(x);
+    if(show)got.length?tell():say('Nothing wild enough turned up.');
+  }catch(e){if(S===s&&s.bars===song){fail(e);if(show&&!s.dead&&e.code!=='rate_limited')say('Could not look anything up just now.')}}
+  finally{if(s.bars===song)s.digging=false}
+}
+function tell(){const f=S.facts.shift();if(!f)return;put(f,true);if(!S.facts.length&&S.asked++<1)dig()}
+function put(text,fact){const t=S.bars.length/FPS;S.marks.push({t,text,fact});S.lastLine=t;say(text)}
+function fail(e){
+  if(e.code==='not_granted'){S.dead=true;say('Claude is not switched on for this page, so it is just the pictures.')}
+  else if(e.code==='rate_limited'){S.wait=S.bars.length/FPS+180;say('Out of Claude usage for now. The pictures keep going.')}
+}
+
+/* ---------- the listener ---------- */
+const clock=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
+function clip(){const n=S.filled,o=new Float32Array(n),st=(S.pos-n+S.ring.length)%S.ring.length;for(let i=0;i<n;i++)o[i]=S.ring[(st+i)%S.ring.length];return o}
+function picture(x){       // spectrogram: time left to right, low notes at the bottom (log scale)
+  const W=720,H=320,c=document.createElement('canvas');c.width=W;c.height=H;const g=c.getContext('2d'),im=g.createImageData(W,H);
+  for(let px=0;px<W;px++){const at=Math.floor(px/W*Math.max(0,x.length-FFT)),m=spectrum(i=>x[at+i]||0);
+    for(let y=0;y<H;y++){const hz=50*Math.pow(220,1-y/H),bin=hz*FFT/24000,i=Math.floor(bin),v=(m[i]||0)+((m[i+1]||0)-(m[i]||0))*(bin-i);
+      const q=255*Math.max(0,Math.min(1,(20*Math.log10(v+1e-6)+80)/70)),o=(y*W+px)*4;im.data[o]=im.data[o+1]=im.data[o+2]=q;im.data[o+3]=255}}
+  g.putImageData(im,0,0);return c.toDataURL('image/png').split(',')[1];
+}
+
+function brief(){return `You are listening to music alongside one person, in real time. You are company, not a critic and not an assistant.
+Reply with ONE short line, 14 words at most, plain text. Lowercase and loose is fine. No emoji, no hashtags, no headings.
+Notice one specific thing in this stretch: a texture, an instrument, a shift, how it lands. Never generic praise.
+Only mention what the picture and readings really show. If unsure, stay vague or stay quiet.
+Do not repeat an earlier line. Rarely ask questions. You may link what is happening in the sound to a strange true fact about sound or hearing, if you are sure of it. Do not quote or transcribe lyrics. Do not guess the title or artist.
+If you have nothing worth saying, reply with a single hyphen. Silence is good company.
+If the person said something, always answer them (two short sentences at most), not with a hyphen.
+You cannot hear sound. You get a spectrogram of the last few seconds, picked up by a laptop mic in a room (time left to right, 50 Hz at the bottom to 11 kHz at the top, brighter is louder) plus readings. Room noise or talking may be mixed in. If asked, be honest that you read the sound rather than hear it.`}
+
+
+
+const LOOKS={calm:[.92,1,1.1],tender:[1.08,.97,1],dark:[.72,.78,.95],tense:[.95,.88,.9],driving:[1.08,1.02,.94],heavy:[1.1,.9,.84],soaring:[1.16,1.12,1.14],playful:[1.08,1.1,1]};
+function read(s,raw){          // Claude's reading of the music steers the wall: LOOK sets the feel, IMAGE is a picture worth making
+  const k=raw.match(/^\W*LOOK:\W*(\w+)/im),i=raw.match(/^\W*IMAGE:\s*(.+)/im),l=raw.match(/^\W*LINE:\s*(.*)/im);
+  if(k&&LOOKS[k[1].toLowerCase()])s.look=k[1].toLowerCase();if(i&&i[1].length>12)s.shots.unshift(i[1].trim());
+  return (l?l[1]:raw.replace(/^\W*(LOOK|IMAGE):.*$/gim,'')).trim();
+}
+async function listen(why,said){
+  const s=S;if(!s||s.busy)return;
+  const t=s.bars.length/FPS,song=s.bars;s.busy=true;if(!said)s.lastCall=t;s.abort=new AbortController();
+  const timer=setTimeout(()=>s.abort.abort(),60000),last=s.bars.slice(-60),bpm=B.conf>.3?Math.round(60/B.period):0;
+  const text=[s.song&&`They say this is: ${s.song}`,`Time heard so far: ${clock(t)}. This is the last ${Math.round(s.filled/24000)} seconds.`,
+    last.length&&`Readings: loudness ${mean(last,'db').toFixed(0)} dBFS, brightness ${Math.round(mean(last,'tone')*100)}/100${bpm?`, pulse roughly ${bpm} bpm (may be half or double)`:''}.`,
+    why,s.marks.some(m=>m.fact)&&'Facts already shown to them:\n'+s.marks.filter(m=>m.fact).slice(-6).map(m=>m.text).join('\n'),
+    s.talk.length&&'So far:\n'+s.talk.slice(-10).map(m=>(m.me?'You: ':'Them: ')+m.text).join('\n'),said&&`They just said: ${said}`].filter(Boolean).join('\n');
+  if(said)s.talk.push({me:false,text:said});
+  try{
+    const sample=await sampler;if(!sample)throw{code:'not_granted'};
+    const b=atob(picture(clip())),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);
+    const res=await sample(brief()+`\n\nYou also direct the pictures behind the music. Answer in exactly three lines:\nLINE: your line for them (or a single hyphen)\nLOOK: one of ${Object.keys(LOOKS).join(', ')} (how this stretch feels)\nIMAGE: a prompt for an image model, 25 to 45 words, for one striking macro or cinematic picture that belongs to this exact stretch: subject, light, colour, lens. No text, no real people, no album art, no artist names.\n\n`+text,{images:[new Blob([u],{type:'image/png'})],signal:s.abort.signal,modelTier:'default',cache:false});
+    if(S!==s||s.bars!==song)return;
+    const out=read(s,(res.text||'').trim());
+    if(out&&!/^[-–—.…\s]+$/.test(out)){s.talk.push({me:true,text:out});put(out)}else if(said)say('Still here.');
+  }catch(e){if(S!==s||s.bars!==song)return;fail(e);if(said&&!s.dead&&e.code!=='rate_limited')say('Could not reach Claude. Try that again.')}
+  finally{clearTimeout(timer);s.busy=false}
+}
+let sayT;function say(t){const l=$('line');l.style.opacity=0;clearTimeout(sayT);sayT=setTimeout(()=>{l.textContent=t;l.classList.toggle('long',t.length>70);l.style.opacity=1},220)}
+
+/* ---------- the wall: tiles that move, cut and pulse on the beat ---------- */
+const cv=$('gl'),gl=cv.getContext('webgl2',{antialias:false,powerPreference:'high-performance'});
+const NAMES='R Vo Gr T B M H L K P Q Z X W D N G A'.split(' '),SHOTS=8,progs=[];let mediaProg=null,ready=[],audioTex=null;
+function program(src,def){
+  const mk=(t,x)=>{const o=gl.createShader(t);gl.shaderSource(o,x);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))console.error('shot '+def+' '+gl.getShaderInfoLog(o));return o},p=gl.createProgram();
+  gl.attachShader(p,mk(gl.VERTEX_SHADER,'#version 300 es\nvoid main(){vec2 p=vec2(gl_VertexID==1?3:-1,gl_VertexID==2?3:-1);gl_Position=vec4(p,0,1);}'));
+  gl.attachShader(p,mk(gl.FRAGMENT_SHADER,src.trim().replace('#version 300 es','#version 300 es\n#define C '+def)));gl.linkProgram(p);
+  if(!gl.getProgramParameter(p,gl.LINK_STATUS))return null;const u={};for(const n of NAMES)u[n]=gl.getUniformLocation(p,n);return{p,u};
+}
+function texture(){const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);for(const f of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,f,gl.LINEAR);return t}
+if(gl){audioTex=texture();mediaProg=program($('ms').textContent,0);let i=0;const order=[3,1,2,6,0,4,5,7];
+  (function next(){if(i>=SHOTS)return;const k=order[i++];progs[k]=program($('fs').textContent,k);if(progs[k])ready.push(k);setTimeout(next,60)})()}
+const media=[];                                                     // the person's own pictures and clips
+
+// layouts: x, y, w, h as fractions. Quiet stretches get few big tiles, loud ones get many small ones.
+const LAY=[
+ [[0,0,1,1]],
+ [[0,0,.66,1],[.66,0,.34,.45],[.66,.45,.34,.55]],
+ [[0,0,.3,1],[.3,0,.7,.68],[.3,.68,.42,.32],[.72,.68,.28,.32]],
+ [[0,0,.5,.6],[.5,0,.5,.34],[.5,.34,.24,.66],[.74,.34,.26,.66],[0,.6,.5,.4]],
+ [[.22,.16,.56,.68],[0,0,.22,.5],[0,.5,.22,.5],[.22,0,.56,.16],[.78,0,.22,.62],[.78,.62,.22,.38],[.22,.84,.56,.16]],
+ [[0,0,.4,.5],[.4,0,.2,.5],[.6,0,.4,.3],[.6,.3,.4,.7],[0,.5,.2,.5],[.2,.5,.4,.26],[.2,.76,.4,.24]],
+ [[0,0,.25,1],[.25,0,.25,1],[.5,0,.25,1],[.75,0,.25,1]]];
+const ease3=x=>1-(1-Math.min(1,Math.max(0,x)))**3;
+const V={b:0,m:0,h:0,l:0,ph:0,n:[2,3,2,3],x:1,nt:0,scale:.75,slow:0,t0:performance.now()/1000,last:0,per:.62,pos:0,fired:-1,down:[0,0,0,0],bar:0,lay:1,moved:0,k:0,loose:false,grade:[1,1,1],taps:[],turn:0,sg:new Float32Array(6)};
+const tiles=Array.from({length:7},(_,i)=>({r:[.5,.5,0,0],a:[.5,.5,0,0],z:[.5,.5,0,0],m0:-9,shot:-1,med:null,seed:Math.random(),born:0}));
+const drops=Array.from({length:8},()=>[0,2,99,0]);let di=0;
+const MODES=[[1,2],[2,3],[1,4],[2,5],[3,4],[1,6],[3,5],[2,7],[4,5],[3,7],[5,6],[4,7],[5,8]];
+const LIKES={calm:[3,1,7],tender:[3,7,4],dark:[0,2,6],tense:[2,4,1],driving:[0,5,4,6],heavy:[2,5,6],soaring:[3,6,7,4],playful:[1,5,7]};
+function recast(t){                                                 // give a tile a new shot nobody else is showing
+  const used=tiles.filter(o=>o!==t&&o.z[2]>0),fm=media.filter(m=>!used.some(o=>o.med===m)&&m!==t.med);
+  t.born=V.pos;t.seed=Math.random();
+  if(fm.length&&(V.turn++%2===0||!ready.length)){t.med=fm[Math.floor(Math.random()*fm.length)];return}
+  let c=ready.filter(k=>k!==t.shot&&!used.some(o=>!o.med&&o.shot===k));if(!c.length)c=ready;
+  const like=c.filter(k=>(LIKES[S?.look]||[]).includes(k));if(like.length&&Math.random()<.65)c=like;
+  t.med=null;t.shot=c.length?c[Math.floor(Math.random()*c.length)]:-1;
+}
+function arrange(i){
+  V.lay=i;V.moved=V.pos;const flip=Math.random()<.5,flop=Math.random()<.5,tall=innerHeight>innerWidth;
+  const L=LAY[i].map(([x,y,w,h])=>{if(flip)x=1-x-w;if(flop)y=1-y-h;return tall?[y,x,h,w]:[x,y,w,h]});
+  const order=[...tiles].sort((a,b)=>b.z[2]*b.z[3]-a.z[2]*a.z[3]);
+  if(Math.random()<.5&&order.length>1)[order[0],order[1]]=[order[1],order[0]];
+  const slots=[...L].sort((a,b)=>b[2]*b[3]-a[2]*a[3]);
+  order.forEach((t,k)=>{t.a=[...t.r];t.m0=V.pos;const to=slots[k];
+    if(to){if(t.z[2]<=0){t.a=[to[0]+to[2]/2,to[1]+to[3]/2,0,0];recast(t)}t.z=to}
+    else t.z=[t.r[0]+t.r[2]/2,t.r[1]+t.r[3]/2,0,0]});
+}
+function onBeat(k){
+  V.k=1;drops[di++%8]=[(Math.random()-.4)*2.6,.6+Math.random()*3,0,.55+.5*V.b];
+  const i=((k%4)+4)%4;V.down=V.down.map((v,j)=>v*.97+(j===(i+3)%4?V.low||0:0));V.low=0;     // the beat that keeps landing heaviest is the one
+  const one=V.down.indexOf(Math.max(...V.down)),bar=i===one,live=tiles.filter(t=>t.z[2]>0),e=V.l;
+  if(bar)V.bar++;
+  if(calm){if(bar&&V.bar%8===0)recast(live[0]);return}
+  if(bar&&(A.jump||V.pos-V.moved>=(e>.62?7.5:15.5))){                                          // whole wall rearranges on the one
+    const want=A.jump&&e>.6?[4,5]:e>.72?[3,4,5,6]:e>.45?[1,2,3,6]:[0,1,2],o=want.filter(x=>x!==V.lay);A.jump=false;arrange(o[Math.floor(Math.random()*o.length)]);return}
+  if(V.pos-V.moved<1.5)return;
+  const old=live.filter(t=>V.pos-t.born>(e>.6?3.5:7.5)).sort((a,b)=>a.born-b.born);
+  if(old.length&&(bar||e>.6&&(i-one+4)%4===2))recast(old[0]);                                 // one tile cuts, on the one or the three
+}
+function frame(){
+  requestAnimationFrame(frame);const now=performance.now()/1000-V.t0,dt=Math.min(.1,now-V.last);V.last=now;
+  let lockOn=false;
+  if(!S){                                                           // before you start: a slow made-up pulse
+    V.per=.72;const f=V.pos%1;A.b=.25+.5*Math.exp(-f*4);A.m=.4;A.h=.2;A.l=.55;A.note=160*2**(Math.floor(now/5)%4);
+    for(let i=0;i<64;i++)A.sp[i]=.25+.35*Math.sin(i*.35+now*1.7)**2*(.5+.5*Math.exp(-f*3));A.top=.8;if(f<dt/V.per)A.str[Math.floor(now*3)%6]=.8;
+    for(let i=Math.floor((now-dt)*300);i<Math.floor(now*300);i++)A.tex[A.w++%1024]=128+60*Math.sin(i*.07)*Math.sin(i*.011)+25*Math.sin(i*.31);
+  }else if(B.conf>.3&&B.ref&&S.quiet<=.8){lockOn=true;V.per=B.period}
+  V.pos+=S&&S.quiet>.8?0:dt/V.per;
+  if(lockOn){let d=(songNow()-B.ref)/B.period-V.pos;d-=Math.round(d);V.pos+=d*(1-Math.exp(-dt*(Math.abs(d)>.15?14:7)))}
+  V.low=Math.max(V.low||0,A.b);
+  if(S&&!lockOn){if(V.loose){V.loose=false;V.pos=Math.floor(V.pos)+1.0001}else if(V.pos>V.fired+2.9)V.pos=V.fired+2.9}
+  const k=Math.floor(V.pos);if(k>V.fired){V.fired=k;onBeat(k)}
+  const f=V.pos-Math.floor(V.pos);V.k=Math.exp(-f*V.per*6.5);
+  const go=(q,v,up,dn)=>V[q]+=(v-V[q])*(1-Math.exp(-dt*(v>V[q]?up:dn)));
+  go('b',A.b,40,7);go('m',A.m,20,6);go('h',A.h,30,9);go('l',A.l,8,2);
+  for(let i=0;i<6;i++){V.sg[i]=A.str[i];A.str[i]*=Math.exp(-dt*2.6)}
+  const G=LOOKS[S?.look]||[1,1,1];V.grade=V.grade.map((v,i)=>v+(G[i]-v)*(1-Math.exp(-dt*.9)));
+  V.ph+=300*dt+(A.w-20-V.ph-300*dt)*Math.min(1,dt*3);for(const d of drops)d[2]+=dt;
+  V.x=Math.min(1,V.x+dt/V.per*1.2);
+  if(now-V.nt>V.per*2&&A.note&&f<.12){const m=MODES[Math.max(0,Math.min(12,Math.floor(Math.log2(A.note/90)*3.2)))];
+    if(m[0]!==V.n[2]||m[1]!==V.n[3]){V.n=[V.n[2],V.n[3],...m];V.x=0;V.nt=now}}
+  if(gl&&ready.length&&!document.hidden){
+    if(!tiles.some(t=>t.z[2]>0))arrange(1);for(const t of tiles)if(t.z[2]>0&&t.shot<0&&!t.med)recast(t);
+    V.slow+=((dt>.03?1:dt<.02?-.3:0)-V.slow)*.05;if(V.slow>.6&&V.scale>.35){V.scale*=.84;V.slow=0}
+    const d=Math.min(2,devicePixelRatio||1)*V.scale,w=Math.round(innerWidth*d),h=Math.round(innerHeight*d);if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
+    draw(now);
+  }
+  if(S)hud();
+}
+const songNow=()=>performance.now()/1000-S.off-B.t0+.045;              // small lead for mic and screen delay
+function draw(now){
+  const W=cv.width,H=cv.height,f=V.pos-Math.floor(V.pos),step=Math.floor(V.pos)+ease3(f*1.6);
+  for(let i=0;i<64;i++){const v=Math.min(1,A.sp[i]/A.top)*255*Math.min(1,V.l*1.6);A.tex.fill(v,1024+i*16,1040+i*16)}
+  gl.disable(gl.SCISSOR_TEST);gl.clearColor(.03,.03,.035,1);gl.clear(gl.COLOR_BUFFER_BIT);gl.enable(gl.SCISSOR_TEST);
+  gl.bindTexture(gl.TEXTURE_2D,audioTex);gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,1024,2,0,gl.RED,gl.UNSIGNED_BYTE,A.tex);
+  for(const t of tiles){const e=ease3((V.pos-t.m0)/1.0);t.r=t.a.map((v,i)=>v+(t.z[i]-v)*e)}
+  const gap=Math.max(1,Math.round(W*.0022)),many=tiles.filter(t=>t.z[2]>0).length;
+  for(const t of [...tiles].sort((a,b)=>b.r[2]*b.r[3]-a.r[2]*a.r[3])){
+    const g=many>1?gap:0,x=Math.round(t.r[0]*W)+g,w=Math.round((t.r[0]+t.r[2])*W)-g-x,h0=Math.round((t.r[1]+t.r[3])*H)-g,y0=Math.round(t.r[1]*H)+g,h=h0-y0,y=H-h0;if(w<6||h<6)continue;
+    const m=t.med,P=m?mediaProg:progs[t.shot];if(!P)continue;gl.viewport(x,y,w,h);gl.scissor(x,y,w,h);gl.useProgram(P.p);const U=P.u,kk=calm?0:V.k*Math.min(1,V.l*1.5);
+    gl.uniform2f(U.R,w,h);gl.uniform2f(U.Vo,x,y);gl.uniform3fv(U.Gr,V.grade);gl.uniform1f(U.K,kk);gl.uniform1f(U.Q,(step-t.born)*.62);gl.uniform1f(U.Z,t.seed);
+    if(m){gl.bindTexture(gl.TEXTURE_2D,m.tex);if(m.vid&&m.el.readyState>1)gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,m.el);gl.uniform1f(U.A,m.ratio)}
+    else{gl.bindTexture(gl.TEXTURE_2D,audioTex);
+      for(const [q,v] of [['T',now],['B',V.b],['M',V.m],['H',V.h],['L',V.l],['P',V.ph%1024],['X',V.x*V.x*(3-2*V.x)]])gl.uniform1f(U[q],v);
+      gl.uniform4fv(U.D,drops.flat());gl.uniform4fv(U.N,V.n);gl.uniform1fv(U.G,V.sg)}
+    gl.drawArrays(gl.TRIANGLES,0,3);
+  }
+}
+const st=$('strip'),sg=st.getContext('2d');let hudAt=0;
+function hud(){
+  const now=performance.now();if(now-hudAt<120)return;hudAt=now;
+  const n=S.bars.length,t=n/FPS,txt=[S.song,clock(t),S.quiet>.8?(n?'paused':'waiting for sound'):'',B.conf>.3?Math.round(60/V.per)+' bpm':n?'finding the beat':'',S.look,S.dead?'Claude is not connected':S.busy?'Claude is taking it in':S.digging&&!S.facts.length?'Claude is digging up facts':S.hush?'Claude is quiet':S.marks.length?'Claude is here':'Claude joins at 0:10'].filter(Boolean).join('  /  ');
+  if($('sub').textContent!==txt)$('sub').textContent=txt;
+  const w=st.clientWidth,h=34,d=devicePixelRatio||1;if(st.width!==Math.round(w*d)){st.width=Math.round(w*d);st.height=h*d}
+  sg.setTransform(d,0,0,d,0,0);sg.clearRect(0,0,w,h);const span=Math.max(240,t*1.08),cols=Math.floor(w/3);
+  sg.fillStyle='#ffffff80';for(let c=0;c<cols;c++){const a=Math.floor(c/cols*span*FPS),b=Math.floor((c+1)/cols*span*FPS);if(a>=n)break;const l=Math.max(.04,Math.min(1,(mean(S.bars.slice(a,Math.max(a+1,b)),'db')+46)/36));sg.fillRect(c*3,h-3-l*(h-12),2,l*(h-12))}
+  sg.fillStyle='#fff';for(const m of S.marks){sg.beginPath();sg.arc(m.t/span*w,5,m.fact?3.5:2,0,7);sg.fill()}
+}
+requestAnimationFrame(frame);
+
+/* ---------- controls ---------- */
+$('say').onsubmit=e=>{e.preventDefault();const v=$('msg').value.trim();if(!v||!S)return;
+  if(S.dead)return say('Claude is not switched on for this page.');if(S.busy)return say('One second, still on the last thing.');
+  $('msg').value='';say('…');listen('',v)};
+$('more').onclick=()=>{if(!S)return;if(S.facts.length)return tell();if(S.dead)return say('Claude is not switched on for this page.');say('Digging. This can take a minute.');if(!S.digging)dig(true)};
+$('hush').onclick=()=>{S.hush=!S.hush;$('hush').setAttribute('aria-pressed',S.hush);$('hush').textContent=S.hush?'Talk again':'Quiet, Claude';if(S.hush)say('')};
+$('log').onclick=()=>{const li=(x)=>{const l=document.createElement('li');l.append(x);return l};
+  $('said').replaceChildren(...(S.marks.length?S.marks.map(m=>li(clock(m.t)+'  '+m.text)):[li('Nothing yet.')]));
+  $('src').replaceChildren(...S.srcs.map(x=>{const a=document.createElement('a');a.href=x.url;a.target='_blank';a.rel='noopener';a.textContent=x.title||x.url;return li(a)}));
+  if(!S.srcs.length)$('src').append(li(S.checked?'No sources were listed for these.':'These come from what Claude knows, with no web check.'));$('book').showModal()};
+$('next').onclick=()=>{$('nsong').value='';$('ask').showModal()};
+$('ask').onclose=()=>{if($('ask').returnValue!=='ok'||!S)return;S.abort?.abort();Object.assign(S,freshSong(),{song:$('nsong').value.trim(),prev:null,filled:0,pos:0,wait:0});B=new Beat();B.t0=S.count/24000;Object.assign(V,{taps:[]});say('Listening.');dig()};
+function tap(){                                                      // four taps settle any argument about the tempo
+  if(!S)return;const t=songNow();V.taps=V.taps.filter(x=>t-x<6);if(V.taps.length&&t-V.taps.at(-1)>2)V.taps=[];V.taps.push(t);const n=V.taps.length;
+  if(n<4){say('Keep tapping. '+(4-n)+' more.');return}
+  const p=(V.taps.at(-1)-V.taps[0])/(n-1);if(p<.25||p>1.5)return;B.period=B.lock=p;B.ref=t;B.conf=1;B.slip=0;say('Locked at '+Math.round(60/p)+' bpm.');
+}
+$('tap').onpointerdown=tap;$('tap').onclick=e=>{if(!e.detail)tap()};
+$('pics').onclick=()=>{$('artnote').textContent=media.length?media.length+' of yours on the wall.':'';$('shots').replaceChildren(...S.shots.slice(0,12).map(x=>{const l=document.createElement('li');l.textContent=x;return l}));
+  if(!S.shots.length)$('artnote').textContent='No picture ideas yet. The first comes with Claude\'s first remark.';$('art').showModal()};
+$('copy').onclick=async()=>{if(!S?.shots.length)return;try{await navigator.clipboard.writeText('Make this image, landscape: '+S.shots[0]);$('artnote').textContent='Copied. Paste it into ChatGPT.'}catch{$('artnote').textContent='Copying was blocked. Select the text below instead.'}};
+$('add').onclick=()=>$('file').click();
+$('clear').onclick=()=>{for(const m of media.splice(0)){m.el.pause?.();URL.revokeObjectURL(m.url);gl?.deleteTexture(m.tex)}for(const t of tiles)if(t.med){t.med=null;recast(t)}$('artnote').textContent='Removed.'};
+$('file').onchange=async()=>{let bad=0;for(const f of $('file').files){const url=URL.createObjectURL(f),vid=f.type.startsWith('video');try{
+    const el=vid?document.createElement('video'):new Image();
+    if(vid){Object.assign(el,{muted:true,loop:true,playsInline:true,src:url});await el.play();await new Promise(r=>el.readyState>1?r():el.onloadeddata=r)}else{el.src=url;await el.decode()}
+    const w=vid?el.videoWidth:el.naturalWidth,h=vid?el.videoHeight:el.naturalHeight,tex=texture();let src=el;
+    if(!vid&&Math.max(w,h)>2048){const c=document.createElement('canvas'),q=2048/Math.max(w,h);c.width=w*q;c.height=h*q;c.getContext('2d').drawImage(el,0,0,c.width,c.height);src=c}
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,src);media.push({el,url,vid,tex,ratio:w/h});
+  }catch{bad++;URL.revokeObjectURL(url)}}
+  $('file').value='';$('artnote').textContent=media.length+' of yours on the wall.'+(bad?' '+bad+' could not be opened.':'')};
+$('stop').onclick=stop;
+</script>
+</body>
+</html>

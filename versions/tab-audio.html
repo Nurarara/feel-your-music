@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Side by Side</title>
+<style>
+:root{--bg:#12242b;--ink:#e6efec;--dim:#93aaae;--line:#2d464e;--hot:#ef6a3f;--field:#1a323a;
+  font-family:"Avenir Next","Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font-size:16px;line-height:1.45}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--hot);outline-offset:2px}
+button{cursor:pointer;background:none;border:1px solid var(--line);border-radius:6px;padding:9px 14px}
+button:hover{border-color:var(--dim)}
+button.go{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600;padding:13px 20px}
+input,select{background:var(--field);border:1px solid var(--line);border-radius:6px;padding:11px 12px;width:100%}
+input::placeholder{color:var(--dim)}
+#setup{max-width:500px;margin:0 auto;padding:clamp(28px,8vh,90px) 22px 40px}
+h1{font-size:clamp(34px,6vw,48px);line-height:1.05;font-weight:600;letter-spacing:-.025em;margin:0 0 12px}
+#setup p{color:var(--dim);margin:0 0 26px}
+fieldset{border:0;padding:0;margin:0 0 20px}
+legend,.lab{display:block;font-weight:600;margin:0 0 8px;padding:0}
+.who{display:flex;gap:12px;padding:12px 0;border-top:1px solid var(--line);cursor:pointer}
+.who:last-child{border-bottom:1px solid var(--line)}
+.who input,.keep input{width:18px;height:18px;margin:3px 0 0;flex:none;accent-color:var(--hot)}
+.who span{color:var(--dim)} .who b{display:block;color:var(--ink);font-weight:600}
+.row{margin:0 0 18px}
+.keep{display:flex;gap:10px;color:var(--dim);margin-top:10px}
+#problem{color:#ffb59c;margin-top:16px;min-height:1.5em}
+#room{height:100vh;height:100dvh;display:flex;flex-direction:column}
+#stage{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);align-items:center;background:var(--bg);color:var(--ink)}
+#disc{width:100%;height:100%;display:block;min-height:0;min-width:0}
+#words{padding:24px clamp(20px,4vw,64px) 24px 8px;min-width:0}
+#line{font-size:clamp(25px,3.3vw,46px);line-height:1.16;font-weight:500;letter-spacing:-.02em;margin:0;text-wrap:balance;overflow-wrap:anywhere;transition:opacity .5s}
+#sub{color:var(--dim);margin:18px 0 0;font-variant-numeric:tabular-nums}
+#bar{display:flex;gap:8px;padding:12px 16px 16px;border-top:1px solid var(--line);flex-wrap:wrap}
+#bar form{flex:1 1 260px;display:flex;gap:8px}
+@media(max-width:720px){#stage{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) auto}#words{padding:4px 22px 22px}}
+@media(prefers-reduced-motion:reduce){#line{transition:none}}
+</style>
+</head>
+<body>
+<main id="setup">
+  <h1>Side by Side</h1>
+  <p>Someone to listen with. Pick the tab your music is in. It hears the song as it plays, says something when it has something to say, and draws the song as a disc.</p>
+  <form id="f">
+    <fieldset>
+      <legend>Who's listening?</legend>
+      <label class="who"><input type="radio" name="who" value="gpt" checked><span><b>GPT</b>Hears the actual sound.</span></label>
+      <label class="who"><input type="radio" name="who" value="claude"><span><b>Claude</b>Can't take sound in, so it reads a picture of it, made live from the song.</span></label>
+      <label class="who"><input type="radio" name="who" value="none"><span><b>Nobody</b>Just the disc. No key needed.</span></label>
+    </fieldset>
+    <div id="keybits">
+      <div class="row"><label class="lab" for="key" id="keylab">OpenAI API key</label>
+        <input id="key" type="password" autocomplete="off" spellcheck="false">
+        <label class="keep"><input type="checkbox" id="keep"><span>Remember it in this browser. Skip this on a shared laptop.</span></label></div>
+      <div class="row"><label class="lab" for="model">Model</label><select id="model"></select></div>
+    </div>
+    <div class="row"><label class="lab" for="song">What's playing? (optional)</label>
+      <input id="song" placeholder="Song and artist" autocomplete="off"></div>
+    <button class="go">Pick the tab</button>
+    <div id="problem" role="alert"></div>
+  </form>
+</main>
+
+<div id="room" hidden>
+  <div id="home" style="flex:1;min-height:0;display:flex">
+    <div id="stage">
+      <canvas id="disc" role="img" aria-label="A disc drawn from the song as it plays"></canvas>
+      <div id="words"><p id="line" aria-live="polite">Listening.</p><p id="sub"></p></div>
+    </div>
+  </div>
+  <div id="bar">
+    <form id="say"><input id="msg" aria-label="Say something" placeholder="Say something" autocomplete="off"><button>Send</button></form>
+    <button id="hush" aria-pressed="false">Just listen quietly</button>
+    <button id="float">Float</button>
+    <button id="next">New song</button>
+    <button id="save">Save disc</button>
+    <button id="stop">Stop</button>
+  </div>
+</div>
+
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const MODELS={
+  gpt:[['gpt-audio-1.5','gpt-audio-1.5 (best ears)'],['gpt-audio-mini','gpt-audio-mini (cheaper)']],
+  claude:[['claude-sonnet-5-6','Claude Sonnet 5.6'],['claude-opus-5-6','Claude Opus 5.6'],['claude-haiku-5-5','Claude Haiku 5.5 (fastest)']]};
+const mem={get(k){try{return localStorage.getItem(k)||''}catch{return ''}},set(k,v){try{v?localStorage.setItem(k,v):localStorage.removeItem(k)}catch{}}};
+
+/* ---------- setup ---------- */
+const who=()=>document.querySelector('input[name=who]:checked').value;
+function syncSetup(){
+  const w=who();$('keybits').hidden=w==='none';if(w==='none')return;
+  $('keylab').textContent=w==='gpt'?'OpenAI API key':'Anthropic API key';
+  $('model').replaceChildren(...MODELS[w].map(([v,t])=>new Option(t,v)));
+  const k=mem.get('sbs-'+w);$('key').value=k;$('keep').checked=!!k;
+}
+document.querySelectorAll('input[name=who]').forEach(r=>r.onchange=syncSetup);syncSetup();
+
+/* ---------- state ---------- */
+const CLIP=12, FFT=1024, FPS=20;      // seconds sent per listen, analysis size, disc bars per second
+let S=null;
+function freshSong(){return{bars:[],marks:[],talk:[],lastCall:-99,lastSpoke:0,quiet:0}}
+
+$('f').onsubmit=async e=>{
+  e.preventDefault();$('problem').textContent='';
+  const w=who(),key=$('key').value.trim();
+  if(w!=='none'&&!key){$('problem').textContent='Paste an API key first, or choose Nobody.';$('key').focus();return}
+  if(!navigator.mediaDevices?.getDisplayMedia){$('problem').textContent='This browser cannot share tab sound. Open the file in Chrome or Edge.';return}
+  let stream;
+  try{
+    const opt={video:{frameRate:1},systemAudio:'include',selfBrowserSurface:'exclude',
+      audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,suppressLocalAudioPlayback:false}};
+    if(window.CaptureController){opt.controller=new CaptureController()}
+    stream=await navigator.mediaDevices.getDisplayMedia(opt);
+    try{opt.controller?.setFocusBehavior('no-focus-change')}catch{}
+  }catch(err){$('problem').textContent=err.name==='NotAllowedError'?'No tab was shared. Try again and pick the one with your music.':'Could not start sharing: '+err.message;return}
+  if(!stream.getAudioTracks().length){stream.getTracks().forEach(t=>t.stop());
+    $('problem').textContent='That share came without sound. Pick a browser tab and turn on "Also share tab audio".';return}
+  if(w!=='none')mem.set('sbs-'+w,$('keep').checked?key:'');
+  try{await begin(stream,{who:w,key,model:$('model').value,song:$('song').value.trim()})}
+  catch(err){stop();$('problem').textContent='Could not read the sound: '+err.message}
+};
+
+const WORKLET=`registerProcessor('tap',class extends AudioWorkletProcessor{
+constructor(){super();this.b=new Float32Array(1200);this.n=0}
+process(i){const c=i[0];const L=c.length?c[0].length:128;
+for(let k=0;k<L;k++){let v=0;for(let j=0;j<c.length;j++)v+=c[j][k];this.b[this.n++]=c.length?v/c.length:0;
+if(this.n===1200){this.port.postMessage(this.b);this.b=new Float32Array(1200);this.n=0}}return true}})`;
+
+async function begin(stream,cfg){
+  const ctx=new AudioContext({sampleRate:24000});       // 24 kHz mono: plenty for listening, small to send
+  S={...cfg,stream,ctx,ring:new Float32Array(24000*CLIP),pos:0,filled:0,hush:false,busy:false,dead:false,abort:null,span:120,...freshSong()};
+  await ctx.audioWorklet.addModule('data:text/javascript,'+encodeURIComponent(WORKLET)); // data: also works from a double-clicked file
+  const tap=new AudioWorkletNode(ctx,'tap'),mute=new GainNode(ctx,{gain:0});
+  tap.port.onmessage=m=>hear(m.data);
+  ctx.createMediaStreamSource(new MediaStream(stream.getAudioTracks())).connect(tap).connect(mute).connect(ctx.destination);
+  await ctx.resume();
+  stream.getTracks().forEach(t=>t.onended=stop);
+  $('setup').hidden=true;$('room').hidden=false;$('hush').hidden=$('say').hidden=cfg.who==='none';
+  $('hush').textContent='Just listen quietly';$('hush').setAttribute('aria-pressed','false');
+  say(cfg.who==='none'?(cfg.song||'Just the music.'):'Listening.');redraw=true;loop();
+}
+function stop(){
+  if(!S)return;const s=S;S=null;s.abort?.abort();s.stream.getTracks().forEach(t=>t.stop());s.ctx.close();
+  pip?.close();$('room').hidden=true;$('setup').hidden=false;
+}
+
+/* ---------- hearing: runs on every 50 ms of sound, even in a background tab ---------- */
+const cosT=new Float32Array(FFT/2),sinT=new Float32Array(FFT/2),win=new Float32Array(FFT);
+for(let i=0;i<FFT/2;i++){cosT[i]=Math.cos(2*Math.PI*i/FFT);sinT[i]=Math.sin(2*Math.PI*i/FFT)}
+for(let i=0;i<FFT;i++)win[i]=.5-.5*Math.cos(2*Math.PI*i/(FFT-1));
+function spectrum(get){
+  const re=new Float32Array(FFT),im=new Float32Array(FFT);
+  for(let i=0,j=0;i<FFT;i++){re[j]=get(i)*win[i];let m=FFT>>1;while(m>=1&&j&m){j^=m;m>>=1}j|=m}
+  for(let n=2;n<=FFT;n<<=1){const h=n>>1,st=FFT/n;
+    for(let i=0;i<FFT;i+=n)for(let k=0;k<h;k++){const c=cosT[k*st],s=sinT[k*st],a=i+k,b=a+h;
+      const tr=re[b]*c+im[b]*s,ti=im[b]*c-re[b]*s;re[b]=re[a]-tr;im[b]=im[a]-ti;re[a]+=tr;im[a]+=ti}}
+  const out=new Float32Array(FFT/2);for(let i=0;i<FFT/2;i++)out[i]=Math.hypot(re[i],im[i])/(FFT/4);return out;
+}
+function hear(chunk){
+  if(!S)return;let sum=0;
+  for(const v of chunk){S.ring[S.pos]=v;S.pos=(S.pos+1)%S.ring.length;sum+=v*v}
+  S.filled=Math.min(S.filled+chunk.length,S.ring.length);
+  const db=10*Math.log10(sum/chunk.length+1e-10);
+  if(db<-60){S.quiet+=.05;if(S.quiet>.8)return}else S.quiet=0;     // paused: the disc waits
+  const mag=spectrum(i=>chunk[i]);let num=0,den=1e-9,flux=0;
+  for(let i=2;i<mag.length;i++){num+=Math.log2(i*24000/FFT)*mag[i];den+=mag[i];if(S.prev)flux+=Math.max(0,mag[i]-S.prev[i])}
+  S.prev=mag;
+  S.bars.push({db,tone:Math.min(1,Math.max(0,(num/den-8)/4)),flux:flux/den});
+  const t=S.bars.length/FPS;if(t>S.span){S.span*=1.5;redraw=true}
+  maybeSpeak(t);
+}
+const mean=(a,k)=>a.length?a.reduce((s,b)=>s+b[k],0)/a.length:0;
+function maybeSpeak(t){
+  if(S.who==='none'||S.hush||S.busy||S.dead||S.bars.length%10)return;
+  const gap=t-S.lastCall;if(t<10||gap<18)return;
+  const now=S.bars.slice(-60),at0=Math.max(100,Math.round(S.lastCall*FPS)),before=S.bars.slice(at0-100,at0); // compare with the moment it last listened
+  const dl=mean(now,'db')-mean(before,'db'),dt=mean(now,'tone')-mean(before,'tone');
+  let why='';
+  if(S.marks.length===0&&S.talk.length===0&&S.lastCall<0)why='You have just started listening.';
+  else if(Math.abs(dl)>5)why=dl>0?'It has got noticeably louder since you last listened.':'It has dropped back since you last listened.';
+  else if(Math.abs(dt)>.09)why=dt>0?'The sound has opened up and got brighter since you last listened.':'The sound has got darker since you last listened.';
+  else if(gap>50)why='Nothing sudden, just a while since you last checked in.';
+  if(why)listen(why);
+}
+function tempo(){
+  const f=S.bars.slice(-240).map(b=>b.flux);if(f.length<160)return 0;
+  const m=f.reduce((a,b)=>a+b)/f.length;let best=0,lag=0,zero=1e-9;for(const v of f)zero+=(v-m)**2;
+  for(let L=7;L<=20;L++){let c=0;for(let i=L;i<f.length;i++)c+=(f[i]-m)*(f[i-L]-m);if(c>best){best=c;lag=L}}
+  return best/zero>.25?Math.round(60*FPS/lag):0;
+}
+
+/* ---------- the listener ---------- */
+const clock=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
+function clip(){const n=S.filled,o=new Float32Array(n),st=(S.pos-n+S.ring.length)%S.ring.length;for(let i=0;i<n;i++)o[i]=S.ring[(st+i)%S.ring.length];return o}
+function wav64(x){
+  const b=new Uint8Array(44+x.length*2),d=new DataView(b.buffer),w=(o,s)=>[...s].forEach((c,i)=>b[o+i]=c.charCodeAt(0));
+  w(0,'RIFF');d.setUint32(4,36+x.length*2,true);w(8,'WAVEfmt ');d.setUint32(16,16,true);d.setUint16(20,1,true);d.setUint16(22,1,true);
+  d.setUint32(24,24000,true);d.setUint32(28,48000,true);d.setUint16(32,2,true);d.setUint16(34,16,true);w(36,'data');d.setUint32(40,x.length*2,true);
+  for(let i=0;i<x.length;i++)d.setInt16(44+i*2,Math.max(-1,Math.min(1,x[i]))*32767,true);
+  let s='';for(let i=0;i<b.length;i+=8192)s+=String.fromCharCode(...b.subarray(i,i+8192));return btoa(s);
+}
+function picture(x){       // spectrogram: time left to right, low notes at the bottom (log scale)
+  const W=720,H=320,c=document.createElement('canvas');c.width=W;c.height=H;const g=c.getContext('2d'),im=g.createImageData(W,H);
+  for(let px=0;px<W;px++){const at=Math.floor(px/W*Math.max(0,x.length-FFT)),m=spectrum(i=>x[at+i]||0);
+    for(let y=0;y<H;y++){const hz=50*Math.pow(220,1-y/H),bin=hz*FFT/24000,i=Math.floor(bin),v=(m[i]||0)+((m[i+1]||0)-(m[i]||0))*(bin-i);
+      const q=255*Math.max(0,Math.min(1,(20*Math.log10(v+1e-6)+80)/70)),o=(y*W+px)*4;im.data[o]=im.data[o+1]=im.data[o+2]=q;im.data[o+3]=255}}
+  g.putImageData(im,0,0);return c.toDataURL('image/png').split(',')[1];
+}
+function brief(){return `You are listening to music alongside one person, in real time. You are company, not a critic and not an assistant.
+Reply with ONE short line, 14 words at most, plain text. Lowercase and loose is fine. No emoji, no hashtags, no headings.
+Notice one specific thing in this stretch: a texture, an instrument, a shift, how it lands. Never generic praise.
+Only mention what the ${S.who==='gpt'?'clip':'picture and readings'} really show. If unsure, stay vague or stay quiet.
+Do not repeat an earlier line. Rarely ask questions. Do not quote or transcribe lyrics. Do not guess the title or artist.
+If you have nothing worth saying, reply with a single hyphen. Silence is good company.
+If the person said something, always answer them (two short sentences at most), not with a hyphen.
+${S.who==='claude'?'You cannot hear sound. You get a spectrogram of the last few seconds (time left to right, 50 Hz at the bottom to 11 kHz at the top, brighter is louder) plus readings. If asked, be honest that you read the sound rather than hear it.':'If asked, be honest that you hear it in short clips, not continuously.'}`}
+async function listen(why,said){
+  const s=S;if(!s||s.busy)return;
+  const t=s.bars.length/FPS,song=s.bars;s.busy=true;s.lastCall=t;s.abort=new AbortController();
+  const timer=setTimeout(()=>s.abort.abort(),45000);
+  const last=s.bars.slice(-60),bpm=tempo();
+  const text=[s.song&&`They say this is: ${s.song}`,`Time heard so far: ${clock(t)}. This is the last ${Math.round(s.filled/24000)} seconds.`,
+    `Readings: loudness ${mean(last,'db').toFixed(0)} dBFS, brightness ${Math.round(mean(last,'tone')*100)}/100${bpm?`, pulse roughly ${bpm} bpm (may be half or double)`:''}.`,
+    why,s.talk.length&&'So far:\n'+s.talk.slice(-10).map(m=>(m.me?'You: ':'Them: ')+m.text).join('\n'),said&&`They just said: ${said}`].filter(Boolean).join('\n');
+  if(said)s.talk.push({me:false,text:said});
+  try{
+    const x=clip();let r;
+    if(s.who==='gpt')r=await fetch('https://api.openai.com/v1/chat/completions',{method:'POST',signal:s.abort.signal,
+      headers:{'content-type':'application/json',authorization:'Bearer '+s.key},
+      body:JSON.stringify({model:s.model,modalities:['text'],max_completion_tokens:300,messages:[{role:'system',content:brief()},
+        {role:'user',content:[{type:'text',text},{type:'input_audio',input_audio:{data:wav64(x),format:'wav'}}]}]})});
+    else r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',signal:s.abort.signal,
+      headers:{'content-type':'application/json','x-api-key':s.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+      body:JSON.stringify({model:s.model,max_tokens:2000,system:brief(),messages:[{role:'user',content:[
+        {type:'image',source:{type:'base64',media_type:'image/png',data:picture(x)}},{type:'text',text}]}]})});
+    const j=await r.json().catch(()=>({}));
+    if(S!==s)return;
+    if(!r.ok){const e=new Error(j.error?.message||'error '+r.status);e.status=r.status;throw e}
+    const out=(s.who==='gpt'?j.choices?.[0]?.message?.content||'':(j.content||[]).filter(b=>b.type==='text').map(b=>b.text).join(' ')).trim();
+    if(s.bars!==song)return;                                    // they moved on to another song
+    if(out&&!/^[-–—.…\s]+$/.test(out)){s.talk.push({me:true,text:out});s.marks.push({t,text:out});say(out);redraw=true}
+    else if(said)say('Still here.');
+  }catch(e){
+    if(S!==s)return;
+    if([400,401,403,404].includes(e.status)){s.dead=true;say(e.status===401?'That API key was not accepted. Stop, check it, and start again.':'The model turned that down: '+e.message)}
+    else if(e.status===429)say('Out of credit or going too fast. Check billing for your API key.');
+    else if(said||!s.marks.length)say('Could not reach the model. The disc keeps going.');
+  }finally{clearTimeout(timer);s.busy=false}
+}
+let sayT;function say(t){const l=$line;l.style.opacity=0;clearTimeout(sayT);sayT=setTimeout(()=>{l.textContent=t;l.style.opacity=1},280)}
+
+/* ---------- the disc: one turn is 24 s, bar length is loudness, colour is tone ---------- */
+const cv=$('disc'),g=cv.getContext('2d'),plate=document.createElement('canvas'),pg=plate.getContext('2d'),$line=$('line'),$sub=$('sub');
+let redraw=true,drawn=0,pip=null;
+const RAMP=[[214,66,52],[239,120,63],[246,190,120],[214,236,222],[150,214,226]];
+function tint(t,a){const p=Math.min(.999,Math.max(0,t))*(RAMP.length-1),i=Math.floor(p),f=p-i;return `rgba(${RAMP[i].map((v,k)=>Math.round(v+(RAMP[i+1][k]-v)*f))},${a})`}
+function geo(w,h){const R=Math.min(w,h)*.46,r0=R*.16;return{x:w/2,y:h/2,R,r0,pitch:(R-r0)/(S.span/24)}}
+function at(o,t){const a=t/24*2*Math.PI-Math.PI/2,r=o.r0+t/24*o.pitch;return{a,r}}
+function bar(c,o,i){
+  const b=S.bars[i],{a,r}=at(o,i/FPS),l=Math.max(.03,Math.min(1,(b.db+48)/42)),h=o.pitch*.5*(.06+l*l*.98),q=Math.cos(a),s=Math.sin(a);
+  c.strokeStyle=tint(b.tone*1.15,.35+.6*l);c.lineWidth=Math.max(.7,r*2*Math.PI/(24*FPS)*.72);
+  c.beginPath();c.moveTo(o.x+q*(r-h),o.y+s*(r-h));c.lineTo(o.x+q*(r+h),o.y+s*(r+h));c.stroke();
+}
+function paint(){
+  const dpr=(pip||window).devicePixelRatio||1,W=Math.round(cv.clientWidth*dpr),H=Math.round(cv.clientHeight*dpr);if(!W||!H)return;
+  if(cv.width!==W||cv.height!==H){cv.width=plate.width=W;cv.height=plate.height=H;redraw=true}
+  const o=geo(W,H);if(redraw){pg.clearRect(0,0,W,H);drawn=0;redraw=false}
+  for(;drawn<S.bars.length;drawn++)bar(pg,o,drawn);
+  g.clearRect(0,0,W,H);g.drawImage(plate,0,0);
+  for(const m of S.marks){const {a,r}=at(o,m.t);g.fillStyle='#fff';g.beginPath();g.arc(o.x+Math.cos(a)*r,o.y+Math.sin(a)*r,3*dpr,0,7);g.fill()}
+  const n=S.bars.length;if(n){const last=S.bars.slice(-4),l=Math.max(0,Math.min(1,(mean(last,'db')+48)/42)),tone=mean(last,'tone')*1.15,{a,r}=at(o,n/FPS);
+    g.fillStyle=tint(tone,.95);g.beginPath();g.arc(o.x,o.y,o.r0*(.22+.5*l),0,7);g.fill();
+    g.fillStyle=tint(tone,.25);g.beginPath();g.arc(o.x+Math.cos(a)*r,o.y+Math.sin(a)*r,(5+12*l)*dpr,0,7);g.fill();
+    g.fillStyle='#fff';g.beginPath();g.arc(o.x+Math.cos(a)*r,o.y+Math.sin(a)*r,2.5*dpr,0,7);g.fill()}
+  const txt=[S.song,clock(n/FPS),S.quiet>.8?(n?'paused':'waiting for sound'):''].filter(Boolean).join('  ');if($sub.textContent!==txt)$sub.textContent=txt;
+}
+let raf=0;function loop(){const me=++raf;(function f(){if(!S||me!==raf)return;paint();(pip||window).requestAnimationFrame(f)})()}
+
+/* ---------- controls ---------- */
+$('say').onsubmit=e=>{e.preventDefault();const v=$('msg').value.trim();if(!v||!S)return;
+  if(S.dead)return say('That key or model is not working. Stop and start again.');
+  if(S.busy)return say('One second, still on the last thing.');
+  $('msg').value='';say('…');listen('',v)};
+$('hush').onclick=()=>{S.hush=!S.hush;$('hush').setAttribute('aria-pressed',S.hush);$('hush').textContent=S.hush?'Talk again':'Just listen quietly';if(S.hush)say('')};
+$('next').onclick=()=>{const n=prompt("What's playing now? You can leave it blank.",'');if(n===null)return;S.abort?.abort();
+  Object.assign(S,freshSong(),{song:n.trim(),span:120,prev:null,filled:0,pos:0});redraw=true;say(S.who==='none'?(S.song||'Just the music.'):'Listening.')};
+$('stop').onclick=stop;
+$('save').onclick=()=>{
+  const c=document.createElement('canvas'),k=c.getContext('2d');c.width=2000;c.height=2000;k.fillStyle='#12242b';k.fillRect(0,0,2000,2000);
+  const keep=S.span;S.span=Math.max(48,S.bars.length/FPS);const o=geo(2000,2000);for(let i=0;i<S.bars.length;i++)bar(k,o,i);S.span=keep;
+  k.fillStyle='#93aaae';k.font='600 30px "Avenir Next","Segoe UI",sans-serif';if(S.song)k.fillText(S.song,60,1950,1880);
+  const name=(S.song||'song').replace(/[^\p{L}\p{N} _-]/gu,'').trim()||'song';
+  c.toBlob(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name+' disc.png';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)})};
+if(!window.documentPictureInPicture)$('float').hidden=true;
+$('float').onclick=async()=>{
+  if(pip){pip.close();return}
+  try{pip=await documentPictureInPicture.requestWindow({width:360,height:480})}catch(e){pip=null;return say('Could not open the floating window.')}
+  pip.document.head.append(document.querySelector('style').cloneNode(true));pip.document.body.style.height='100vh';
+  const st=$('stage');st.style.height='100vh';pip.document.body.append(st);redraw=true;$('float').textContent='Bring back';loop();
+  pip.addEventListener('pagehide',()=>{pip=null;st.style.height='';$('home').append(st);$('float').textContent='Float';redraw=true;if(S)loop()});
+};
+</script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+{
+  "name": "feel-your-music",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A wall of moving tiles that listens to a song and moves with its beat",
+  "scripts": {
+    "start": "python3 -m http.server 8000 --bind 127.0.0.1",
+    "test": "node test/beat.test.js"
+  }
+}
